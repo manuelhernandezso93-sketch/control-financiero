@@ -5,9 +5,48 @@ import os
 # Configuración básica de la página
 st.set_page_config(page_title="Control Financiero Personal", page_icon="💰", layout="centered")
 
+# ==========================================
+# 🔒 CONTROL DE ACCESO CON CONTRASEÑA
+# ==========================================
+# 🔑 CAMBIA "MiClaveSegura123" POR LA CONTRASEÑA QUE TÚ QUIERAS
+CLAVE_CORRECTA = "03032809"
+
+if "autenticado" not in st.session_state:
+    st.session_state.autenticado = False
+
+if not st.session_state.autenticado:
+    st.title("🔒 Acceso Protegido")
+    st.write("Por favor ingresa la contraseña para acceder a tu panel financiero.")
+    
+    with st.form("form_login"):
+        clave = st.text_input("Contraseña:", type="password")
+        btn_login = st.form_submit_button("🔑 Entrar")
+        
+        if btn_login:
+            if clave == CLAVE_CORRECTA:
+                st.session_state.autenticado = True
+                st.success("¡Acceso concedido!")
+                st.rerun()
+            else:
+                st.error("❌ Contraseña incorrecta. Inténtalo de nuevo.")
+    
+    # Detiene la ejecución aquí si no se ha iniciado sesión
+    st.stop()
+
+# ==========================================
+# 📌 MENÚ LATERAL (BARRA DE NAVEGACIÓN)
+# ==========================================
+with st.sidebar:
+    st.write("👤 **Sesión Iniciada**")
+    if st.button("🔒 Cerrar Sesión"):
+        st.session_state.autenticado = False
+        st.rerun()
+
+# ==========================================
+# 📂 GESTIÓN DE DATOS (JSON)
+# ==========================================
 DATA_FILE = "datos_financieros.json"
 
-# Funciones para guardar y cargar datos (con compatibilidad automática)
 def cargar_datos():
     base = {
         "deudas": [], 
@@ -21,14 +60,6 @@ def cargar_datos():
             datos = json.load(f)
             for clave in base:
                 datos.setdefault(clave, base[clave])
-            
-            # Migración automática si venía de la versión anterior
-            if "actual" in datos["colchon"] and not datos["colchon"]["ubicaciones"]:
-                if datos["colchon"]["actual"] > 0:
-                    datos["colchon"]["ubicaciones"].append({
-                        "lugar": "General (Sin especificar)", 
-                        "monto": datos["colchon"]["actual"]
-                    })
             return datos
     return base
 
@@ -41,10 +72,11 @@ if "datos" not in st.session_state:
 
 datos = st.session_state.datos
 
-# Título Principal
+# ==========================================
+# 💰 APLICACIÓN PRINCIPAL
+# ==========================================
 st.title("💰 Control Financiero Personal")
 
-# Pestañas principales
 tab_resumen, tab_deudas, tab_movimientos, tab_ahorro = st.tabs([
     "📊 Resumen General", 
     "💳 Deudas y Pagos", 
@@ -52,9 +84,7 @@ tab_resumen, tab_deudas, tab_movimientos, tab_ahorro = st.tabs([
     "🐷 Ahorro y Colchón"
 ])
 
-# ==========================================
 # 📊 PESTAÑA 1: RESUMEN GENERAL
-# ==========================================
 with tab_resumen:
     st.header("Estado Financiero Actual")
     
@@ -77,9 +107,7 @@ with tab_resumen:
         st.metric("🎯 Metas de Ahorro", f"${total_metas_ahorro:,.0f} COP")
         st.metric("Dinero Disponible Libre", f"${disponible:,.0f} COP")
 
-# ==========================================
 # 💳 PESTAÑA 2: DEUDAS Y PAGOS
-# ==========================================
 with tab_deudas:
     st.header("Gestión de Deudas")
     
@@ -122,9 +150,7 @@ with tab_deudas:
                     st.success(f"Abonaste ${pago_real:,.0f} a '{deuda_obj['acreedor']}'. Saldo restante: ${deuda_obj['saldo']:,.0f}")
                     st.rerun()
 
-# ==========================================
 # 💵 PESTAÑA 3: INGRESOS Y GASTOS
-# ==========================================
 with tab_movimientos:
     col_ing, col_gas = st.columns(2)
     
@@ -152,9 +178,7 @@ with tab_movimientos:
                     st.success("Gasto registrado.")
                     st.rerun()
 
-# ==========================================
 # 🐷 PESTAÑA 4: AHORRO Y COLCHÓN DE EMERGENCIA
-# ==========================================
 with tab_ahorro:
     st.header("🛡️ Colchón de Emergencia")
     colchon = datos["colchon"]
@@ -170,7 +194,6 @@ with tab_ahorro:
     st.progress(min(max(pct_colchon / 100.0, 0.0), 1.0))
     st.caption(f"Progreso global del Colchón: {pct_colchon:.1f}%")
 
-    # Configurar Meta
     with st.expander("⚙️ Definir Meta General del Colchón"):
         nueva_meta = st.number_input("Monto Meta Deseado ($)", min_value=0.0, value=float(colchon["meta"]), step=50000.0)
         if st.button("💾 Guardar Meta"):
@@ -181,7 +204,6 @@ with tab_ahorro:
 
     st.subheader("📍 ¿Dónde está guardado tu Colchón?")
     
-    # Formulario para agregar / abonar a un lugar específico
     with st.form("form_ubicacion_colchon", clear_on_submit=True):
         st.write("**Añadir dinero a una cuenta o bolsillo**")
         opcion_lugar = st.selectbox(
@@ -194,7 +216,6 @@ with tab_ahorro:
         if st.form_submit_button("➕ Guardar en esta ubicación"):
             lugar_final = lugar_personalizado.strip() if opcion_lugar.startswith("Otro") and lugar_personalizado else opcion_lugar
             if lugar_final and monto_ub > 0:
-                # Si la ubicación ya existe, sumamos; si no, la creamos
                 encontrado = False
                 for u in datos["colchon"]["ubicaciones"]:
                     if u["lugar"].lower() == lugar_final.lower():
@@ -207,15 +228,12 @@ with tab_ahorro:
                 guardar_datos(datos)
                 st.success(f"Guardados ${monto_ub:,.0f} en '{lugar_final}'.")
                 st.rerun()
-            else:
-                st.warning("Escribe un lugar válido y un monto mayor a 0.")
 
-    # Mostrar desglose por entidad/bolsillo
     if colchon["ubicaciones"]:
         st.write("---")
         st.write("### 🏦 Desglose actual de ubicaciones:")
         for i, u in enumerate(colchon["ubicaciones"]):
-            col_l1, col_l2 = st.columns([3, 1])
+            col_l1, col_l2 = st.columns()
             with col_l1:
                 st.write(f"• **{u['lugar']}**: ${u['monto']:,.0f} COP")
             with col_l2:
