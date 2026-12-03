@@ -1,59 +1,55 @@
 import streamlit as st
 import json
 import os
+import pandas as pd
+import io
+import plotly.express as px
+from datetime import datetime
 
 # Configuración básica de la página
-st.set_page_config(page_title="Control Financiero Personal", page_icon="💰", layout="centered")
+st.set_page_config(page_title="Control Financiero Personal", page_icon="💰", layout="wide")
 
 # ==========================================
 # 🔒 CONTROL DE ACCESO CON CONTRASEÑA
 # ==========================================
-# 🔑 CAMBIA "MiClaveSegura123" POR LA CONTRASEÑA QUE TÚ QUIERAS
-CLAVE_CORRECTA = "03032809"
+CLAVE_CORRECTA = "MiClaveSegura123"
 
 if "autenticado" not in st.session_state:
     st.session_state.autenticado = False
 
 if not st.session_state.autenticado:
     st.title("🔒 Acceso Protegido")
-    st.write("Por favor ingresa la contraseña para acceder a tu panel financiero.")
-    
+    st.write("Ingresa tu contraseña para acceder a tus finanzas.")
     with st.form("form_login"):
         clave = st.text_input("Contraseña:", type="password")
-        btn_login = st.form_submit_button("🔑 Entrar")
-        
-        if btn_login:
+        if st.form_submit_button("🔑 Entrar"):
             if clave == CLAVE_CORRECTA:
                 st.session_state.autenticado = True
-                st.success("¡Acceso concedido!")
+                st.success("¡Bienvenido!")
                 st.rerun()
             else:
-                st.error("❌ Contraseña incorrecta. Inténtalo de nuevo.")
-    
-    # Detiene la ejecución aquí si no se ha iniciado sesión
+                st.error("❌ Contraseña incorrecta.")
     st.stop()
 
 # ==========================================
-# 📌 MENÚ LATERAL (BARRA DE NAVEGACIÓN)
-# ==========================================
-with st.sidebar:
-    st.write("👤 **Sesión Iniciada**")
-    if st.button("🔒 Cerrar Sesión"):
-        st.session_state.autenticado = False
-        st.rerun()
-
-# ==========================================
-# 📂 GESTIÓN DE DATOS (JSON)
+# 📌 BARRA LATERAL (Cerrar Sesión & Cierre Mensual)
 # ==========================================
 DATA_FILE = "datos_financieros.json"
 
 def cargar_datos():
     base = {
-        "deudas": [], 
-        "ingresos": [], 
-        "gastos": [], 
-        "ahorros": [], 
-        "colchon": {"meta": 0.0, "ubicaciones": []}
+        "mes_actual": datetime.now().strftime("%Y-%m"),
+        "deudas": [],
+        "ingresos": [],
+        "colchon": {"meta": 0.0, "ubicaciones": []},
+        "gastos": {
+            "Hogar": [],
+            "Educación": [],
+            "Transporte": [],
+            "Plataformas": [],
+            "Otros": []
+        },
+        "historico_meses": []
     }
     if os.path.exists(DATA_FILE):
         with open(DATA_FILE, "r", encoding="utf-8") as f:
@@ -72,193 +68,340 @@ if "datos" not in st.session_state:
 
 datos = st.session_state.datos
 
+with st.sidebar:
+    st.write(f"📅 **Mes Activo:** {datos['mes_actual']}")
+    st.divider()
+    
+    # Botón Cierre Mensual
+    if st.button("🔄 Cierre Mensual y Renovar Mes"):
+        # Guardar en histórico
+        resumen_mes = {
+            "mes": datos["mes_actual"],
+            "ingresos": datos["ingresos"].copy(),
+            "gastos": datos["gastos"].copy(),
+            "colchon_saldo": sum(u["monto"] for u in datos["colchon"]["ubicaciones"])
+        }
+        datos["historico_meses"].append(resumen_mes)
+        
+        # Desmarcar pagos de plataformas y gastos
+        for cat in datos["gastos"]:
+            for item in datos["gastos"][cat]:
+                item["pagado"] = False
+        
+        # Avanzar mes
+        datos["ingresos"] = []
+        datos["mes_actual"] = datetime.now().strftime("%Y-%m")
+        guardar_datos(datos)
+        st.success("¡Mes cerrado y renovado con éxito! Se archivó el historial.")
+        st.rerun()
+
+    st.divider()
+    if st.button("🔒 Cerrar Sesión"):
+        st.session_state.autenticado = False
+        st.rerun()
+
 # ==========================================
 # 💰 APLICACIÓN PRINCIPAL
 # ==========================================
 st.title("💰 Control Financiero Personal")
 
-tab_resumen, tab_deudas, tab_movimientos, tab_ahorro = st.tabs([
-    "📊 Resumen General", 
+tab_resumen, tab_deudas, tab_gastos, tab_ahorro, tab_export = st.tabs([
+    "📊 Resumen & Gráficos", 
     "💳 Deudas y Pagos", 
-    "💵 Ingresos y Gastos", 
-    "🐷 Ahorro y Colchón"
+    "🛒 Gastos Categorizados", 
+    "🛡️ Colchón de Emergencia",
+    "📁 Exportar e Histórico"
 ])
 
-# 📊 PESTAÑA 1: RESUMEN GENERAL
+# ==========================================
+# 📊 PESTAÑA 1: RESUMEN Y GRÁFICOS
+# ==========================================
 with tab_resumen:
-    st.header("Estado Financiero Actual")
+    st.header("📊 Resumen e Indicadores Clave")
     
     total_ingresos = sum(item["monto"] for item in datos["ingresos"])
-    total_gastos = sum(item["monto"] for item in datos["gastos"])
-    total_deudas = sum(item["saldo"] for item in datos["deudas"])
-    total_metas_ahorro = sum(item["saldo"] for item in datos["ahorros"])
+    
+    # Calcular total de gastos registrados/pagados
+    total_gastos = 0
+    for cat, lista in datos["gastos"].items():
+        total_gastos += sum(item["monto"] for item in lista if item.get("pagado", True))
+        
+    total_deudas_pendientes = sum(d["saldo"] for d in datos["deudas"])
     total_colchon = sum(u["monto"] for u in datos["colchon"]["ubicaciones"])
-    total_ahorrado = total_metas_ahorro + total_colchon
-    
-    disponible = total_ingresos - total_gastos - total_ahorrado
+    disponible = total_ingresos - total_gastos - total_colchon
 
-    col1, col2 = st.columns(2)
-    with col1:
-        st.metric("Total Ingresos", f"${total_ingresos:,.0f} COP")
-        st.metric("Deudas Pendientes", f"${total_deudas:,.0f} COP", delta_color="inverse")
-        st.metric("🛡️ Colchón de Emergencia", f"${total_colchon:,.0f} COP")
-    with col2:
-        st.metric("Total Gastos", f"${total_gastos:,.0f} COP", delta_color="inverse")
-        st.metric("🎯 Metas de Ahorro", f"${total_metas_ahorro:,.0f} COP")
-        st.metric("Dinero Disponible Libre", f"${disponible:,.0f} COP")
-
-# 💳 PESTAÑA 2: DEUDAS Y PAGOS
-with tab_deudas:
-    st.header("Gestión de Deudas")
-    
-    with st.form("form_deuda", clear_on_submit=True):
-        st.subheader("Registrar Nueva Deuda")
-        acreedor = st.text_input("Acreedor / Banco")
-        monto = st.number_input("Monto Inicial ($)", min_value=0.0, step=10000.0)
-        if st.form_submit_button("➕ Agregar Deuda"):
-            if acreedor and monto > 0:
-                datos["deudas"].append({"acreedor": acreedor, "monto_inicial": monto, "saldo": monto})
-                guardar_datos(datos)
-                st.success(f"Deuda con '{acreedor}' agregada.")
-                st.rerun()
-            else:
-                st.warning("Completa el acreedor y un monto mayor a 0.")
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("💵 Total Ingresos", f"${total_ingresos:,.0f} COP")
+    col2.metric("🛒 Total Gastos (Pagados)", f"${total_gastos:,.0f} COP", delta_color="inverse")
+    col3.metric("💳 Deudas Pendientes", f"${total_deudas_pendientes:,.0f} COP", delta_color="inverse")
+    col4.metric("💰 Libre Disponible", f"${disponible:,.0f} COP")
 
     st.divider()
-    st.subheader("Deudas Registradas")
+    g_col1, g_col2 = st.columns(2)
+    
+    # Gráfico 1: Distribución del Colchón
+    with g_col1:
+        st.subheader("🛡️ Distribución del Colchón por Bolsillo")
+        if datos["colchon"]["ubicaciones"]:
+            df_colchon = pd.DataFrame(datos["colchon"]["ubicaciones"])
+            fig_colchon = px.pie(df_colchon, values="monto", names="lugar", hole=0.4, title="¿Dónde está guardado tu colchón?")
+            st.plotly_chart(fig_colchon, use_container_width=True)
+        else:
+            st.info("No has agregado dinero a las ubicaciones del colchón.")
+
+    # Gráfico 2: Avance del Pago de Deudas
+    with g_col2:
+        st.subheader("💳 Estado y Porcentaje Pagado de Deudas")
+        if datos["deudas"]:
+            df_deudas = pd.DataFrame(datos["deudas"])
+            df_deudas["Pagado"] = df_deudas["monto_inicial"] - df_deudas["saldo"]
+            df_deudas["% Pagado"] = (df_deudas["Pagado"] / df_deudas["monto_inicial"]) * 100
+            
+            fig_deudas = px.bar(
+                df_deudas, 
+                x="acreedor", 
+                y=["Pagado", "saldo"], 
+                title="Progreso de Pago (Pagado vs Pendiente)",
+                labels={"value": "Monto ($)", "variable": "Estado", "acreedor": "Banco / Acreedor"},
+                barmode="stack",
+                color_discrete_map={"Pagado": "#2ecc71", "saldo": "#e74c3c"}
+            )
+            st.plotly_chart(fig_deudas, use_container_width=True)
+        else:
+            st.info("No hay deudas registradas.")
+
+# ==========================================
+# 💳 PESTAÑA 2: DEUDAS Y PAGOS (CON EDICIÓN/ELIMINACIÓN)
+# ==========================================
+with tab_deudas:
+    st.header("💳 Gestión Completa de Deudas")
+    
+    with st.form("form_nueva_deuda", clear_on_submit=True):
+        st.subheader("Registrar Nueva Deuda")
+        c1, c2 = st.columns(2)
+        acreedor = c1.text_input("Banco / Acreedor")
+        monto_in = c2.number_input("Monto Inicial ($)", min_value=0.0, step=50000.0)
+        if st.form_submit_button("➕ Agregar Deuda"):
+            if acreedor and monto_in > 0:
+                datos["deudas"].append({"acreedor": acreedor, "monto_inicial": monto_in, "saldo": monto_in})
+                guardar_datos(datos)
+                st.success(f"Deuda '{acreedor}' agregada.")
+                st.rerun()
+
+    st.divider()
+    st.subheader("📋 Lista de Deudas")
     if not datos["deudas"]:
-        st.info("No hay deudas registradas aún.")
+        st.info("No hay deudas registradas.")
     else:
         for i, d in enumerate(datos["deudas"]):
-            porcentaje = 100 - (d["saldo"] / d["monto_inicial"] * 100) if d["monto_inicial"] > 0 else 100
-            st.write(f"**[{i+1}] {d['acreedor']}** | Inicial: ${d['monto_inicial']:,.0f} | Pendiente: **${d['saldo']:,.0f}** ({porcentaje:.1f}% pagado)")
-            st.progress(min(max(porcentaje / 100.0, 0.0), 1.0))
-        
-        st.divider()
-        st.subheader("Registrar Abono")
-        with st.form("form_pago", clear_on_submit=True):
-            opciones_deudas = [f"{i+1}. {d['acreedor']} (Saldo: ${d['saldo']:,.0f})" for i, d in enumerate(datos["deudas"])]
-            deuda_sel = st.selectbox("Selecciona la deuda a abonar", opciones_deudas)
-            abono = st.number_input("Monto del Abono ($)", min_value=0.0, step=5000.0)
-            if st.form_submit_button("💸 Registrar Pago"):
-                if abono > 0 and opciones_deudas:
-                    idx = int(deuda_sel.split(".")) - 1
-                    deuda_obj = datos["deudas"][idx]
-                    pago_real = min(abono, deuda_obj["saldo"])
-                    deuda_obj["saldo"] -= pago_real
+            pct = 100 - (d["saldo"] / d["monto_inicial"] * 100) if d["monto_inicial"] > 0 else 100
+            col_d1, col_d2, col_d3 = st.columns([3, 2, 1])
+            with col_d1:
+                st.write(f"**{i+1}. {d['acreedor']}** | Inicial: ${d['monto_inicial']:,.0f} | Pendiente: **${d['saldo']:,.0f}**")
+                st.progress(min(max(pct / 100.0, 0.0), 1.0))
+            with col_d2:
+                abono = st.number_input(f"Abonar a {d['acreedor']}", min_value=0.0, step=10000.0, key=f"ab_{i}")
+                if st.button("💸 Abonar", key=f"btn_ab_{i}"):
+                    if abono > 0:
+                        d["saldo"] = max(0.0, d["saldo"] - abono)
+                        guardar_datos(datos)
+                        st.success(f"Abono de ${abono:,.0f} registrado.")
+                        st.rerun()
+            with col_d3:
+                if st.button("❌ Eliminar", key=f"del_deuda_{i}"):
+                    datos["deudas"].pop(i)
                     guardar_datos(datos)
-                    st.success(f"Abonaste ${pago_real:,.0f} a '{deuda_obj['acreedor']}'. Saldo restante: ${deuda_obj['saldo']:,.0f}")
                     st.rerun()
 
-# 💵 PESTAÑA 3: INGRESOS Y GASTOS
-with tab_movimientos:
-    col_ing, col_gas = st.columns(2)
+# ==========================================
+# 🛒 PESTAÑA 3: GASTOS CATEGORIZADOS & CHECKLIST
+# ==========================================
+with tab_gastos:
+    st.header("🛒 Gastos Categorizados & Suscripciones")
     
-    with col_ing:
-        st.subheader("Registrar Ingreso")
-        with st.form("form_ingreso", clear_on_submit=True):
-            fuente = st.text_input("Fuente (Ej: Sueldo)")
-            monto_ing = st.number_input("Monto ($)", min_value=0.0, step=10000.0, key="ing_monto")
-            if st.form_submit_button("💵 Agregar Ingreso"):
-                if fuente and monto_ing > 0:
-                    datos["ingresos"].append({"fuente": fuente, "monto": monto_ing})
-                    guardar_datos(datos)
-                    st.success("Ingreso registrado.")
-                    st.rerun()
+    subtab_hogar, subtab_edu, subtab_trans, subtab_plat = st.tabs([
+        "🏠 Hogar y Servicios", 
+        "🎓 Educación (Hijos / Univ)", 
+        "🚗 Transporte", 
+        "🎬 Plataformas / Suscripciones"
+    ])
 
-    with col_gas:
-        st.subheader("Registrar Gasto")
-        with st.form("form_gasto", clear_on_submit=True):
-            concepto = st.text_input("Concepto (Ej: Arriendo)")
-            monto_gas = st.number_input("Monto ($)", min_value=0.0, step=10000.0, key="gas_monto")
-            if st.form_submit_button("🛒 Agregar Gasto"):
-                if concepto and monto_gas > 0:
-                    datos["gastos"].append({"concepto": concepto, "monto": monto_gas})
+    # --- HOGAR ---
+    with subtab_hogar:
+        st.subheader("Gastos del Hogar")
+        with st.form("form_hogar", clear_on_submit=True):
+            concepto = st.text_input("Concepto (Ej: Mercado, Agua, Luz, Internet, Administración)")
+            monto = st.number_input("Monto ($)", min_value=0.0, step=10000.0)
+            if st.form_submit_button("➕ Agregar a Hogar"):
+                if concepto and monto > 0:
+                    datos["gastos"]["Hogar"].append({"concepto": concepto, "monto": monto, "pagado": False})
                     guardar_datos(datos)
-                    st.success("Gasto registrado.")
                     st.rerun()
+        
+        st.write("---")
+        for i, item in enumerate(datos["gastos"]["Hogar"]):
+            c1, c2, c3 = st.columns([3, 1, 1])
+            pagado = c1.checkbox(f"**{item['concepto']}**: ${item['monto']:,.0f} COP", value=item.get("pagado", False), key=f"hog_{i}")
+            if pagado != item.get("pagado", False):
+                item["pagado"] = pagado
+                guardar_datos(datos)
+                st.rerun()
+            if c3.button("❌ Borrar", key=f"del_hog_{i}"):
+                datos["gastos"]["Hogar"].pop(i)
+                guardar_datos(datos)
+                st.rerun()
 
-# 🐷 PESTAÑA 4: AHORRO Y COLCHÓN DE EMERGENCIA
+    # --- EDUCACIÓN ---
+    with subtab_edu:
+        st.subheader("Gastos de Educación")
+        with st.form("form_edu", clear_on_submit=True):
+            hijo = st.text_input("Beneficiario / Hijo (Ej: Hijo 1, Hijo 2, Universidad)")
+            concepto_edu = st.text_input("Concepto (Ej: Pensión, Matrícula, Útiles)")
+            monto_edu = st.number_input("Monto ($)", min_value=0.0, step=10000.0)
+            if st.form_submit_button("➕ Agregar Gastos de Educación"):
+                if concepto_edu and monto_edu > 0:
+                    nombre_completo = f"{hijo} - {concepto_edu}" if hijo else concepto_edu
+                    datos["gastos"]["Educación"].append({"concepto": nombre_completo, "monto": monto_edu, "pagado": False})
+                    guardar_datos(datos)
+                    st.rerun()
+        
+        st.write("---")
+        for i, item in enumerate(datos["gastos"]["Educación"]):
+            c1, c2, c3 = st.columns([3, 1, 1])
+            pagado = c1.checkbox(f"🎓 **{item['concepto']}**: ${item['monto']:,.0f} COP", value=item.get("pagado", False), key=f"edu_{i}")
+            if pagado != item.get("pagado", False):
+                item["pagado"] = pagado
+                guardar_datos(datos)
+                st.rerun()
+            if c3.button("❌ Borrar", key=f"del_edu_{i}"):
+                datos["gastos"]["Educación"].pop(i)
+                guardar_datos(datos)
+                st.rerun()
+
+    # --- TRANSPORTE ---
+    with subtab_trans:
+        st.subheader("Gastos de Transporte")
+        with st.form("form_trans", clear_on_submit=True):
+            concepto_tr = st.text_input("Concepto (Ej: Gasolina, Pasajes, Mantenimiento)")
+            monto_tr = st.number_input("Monto ($)", min_value=0.0, step=10000.0)
+            if st.form_submit_button("➕ Agregar Transporte"):
+                if concepto_tr and monto_tr > 0:
+                    datos["gastos"]["Transporte"].append({"concepto": concepto_tr, "monto": monto_tr, "pagado": False})
+                    guardar_datos(datos)
+                    st.rerun()
+        
+        st.write("---")
+        for i, item in enumerate(datos["gastos"]["Transporte"]):
+            c1, c2, c3 = st.columns([3, 1, 1])
+            pagado = c1.checkbox(f"🚗 **{item['concepto']}**: ${item['monto']:,.0f} COP", value=item.get("pagado", False), key=f"tr_{i}")
+            if pagado != item.get("pagado", False):
+                item["pagado"] = pagado
+                guardar_datos(datos)
+                st.rerun()
+            if c3.button("❌ Borrar", key=f"del_tr_{i}"):
+                datos["gastos"]["Transporte"].pop(i)
+                guardar_datos(datos)
+                st.rerun()
+
+    # --- PLATAFORMAS ---
+    with subtab_plat:
+        st.subheader("Plataformas y Suscripciones (Checklist Mensual)")
+        with st.form("form_plat", clear_on_submit=True):
+            plat_nom = st.text_input("Plataforma (Ej: Netflix, Spotify, Prime, Disney+)")
+            plat_monto = st.number_input("Costo Mensual ($)", min_value=0.0, step=5000.0)
+            if st.form_submit_button("➕ Agregar Plataforma"):
+                if plat_nom and plat_monto > 0:
+                    datos["gastos"]["Plataformas"].append({"concepto": plat_nom, "monto": plat_monto, "pagado": False})
+                    guardar_datos(datos)
+                    st.rerun()
+        
+        st.write("---")
+        for i, item in enumerate(datos["gastos"]["Plataformas"]):
+            c1, c2, c3 = st.columns([3, 1, 1])
+            pagado = c1.checkbox(f"🎬 **{item['concepto']}**: ${item['monto']:,.0f} COP", value=item.get("pagado", False), key=f"plat_{i}")
+            if pagado != item.get("pagado", False):
+                item["pagado"] = pagado
+                guardar_datos(datos)
+                st.rerun()
+            if c3.button("❌ Borrar", key=f"del_plat_{i}"):
+                datos["gastos"]["Plataformas"].pop(i)
+                guardar_datos(datos)
+                st.rerun()
+
+# ==========================================
+# 🛡️ PESTAÑA 4: COLCHÓN DE EMERGENCIA
+# ==========================================
 with tab_ahorro:
-    st.header("🛡️ Colchón de Emergencia")
+    st.header("🛡️ Colchón de Emergencia (Desglose por Entidad)")
     colchon = datos["colchon"]
-    total_actual_colchon = sum(u["monto"] for u in colchon["ubicaciones"])
+    total_acumulado = sum(u["monto"] for u in colchon["ubicaciones"])
     
-    col_c1, col_c2 = st.columns(2)
-    with col_c1:
-        st.metric("Meta del Colchón", f"${colchon['meta']:,.0f} COP")
-    with col_c2:
-        st.metric("Acumulado Total", f"${total_actual_colchon:,.0f} COP")
+    st.metric("Total Acumulado en el Colchón", f"${total_acumulado:,.0f} COP")
 
-    pct_colchon = (total_actual_colchon / colchon["meta"] * 100) if colchon["meta"] > 0 else 0.0
-    st.progress(min(max(pct_colchon / 100.0, 0.0), 1.0))
-    st.caption(f"Progreso global del Colchón: {pct_colchon:.1f}%")
-
-    with st.expander("⚙️ Definir Meta General del Colchón"):
-        nueva_meta = st.number_input("Monto Meta Deseado ($)", min_value=0.0, value=float(colchon["meta"]), step=50000.0)
-        if st.button("💾 Guardar Meta"):
-            datos["colchon"]["meta"] = nueva_meta
-            guardar_datos(datos)
-            st.success("Meta guardada.")
-            st.rerun()
-
-    st.subheader("📍 ¿Dónde está guardado tu Colchón?")
-    
-    with st.form("form_ubicacion_colchon", clear_on_submit=True):
-        st.write("**Añadir dinero a una cuenta o bolsillo**")
-        opcion_lugar = st.selectbox(
-            "Selecciona o escribe la entidad / bolsillo:", 
-            ["Nequi (Bolsillo)", "Bancolombia (Ahorros)", "Daviplata", "Efectivo", "Nu Bank", "Lulo Bank", "Otro (Escribir abajo)"]
-        )
-        lugar_personalizado = st.text_input("Si elegiste 'Otro', escribe el lugar aquí:")
-        monto_ub = st.number_input("Monto a guardar en esta ubicación ($)", min_value=0.0, step=10000.0)
-        
-        if st.form_submit_button("➕ Guardar en esta ubicación"):
-            lugar_final = lugar_personalizado.strip() if opcion_lugar.startswith("Otro") and lugar_personalizado else opcion_lugar
-            if lugar_final and monto_ub > 0:
+    with st.form("form_ub_colchon", clear_on_submit=True):
+        lugar = st.selectbox("Entidad / Bolsillo:", ["Nequi (Bolsillo)", "Bancolombia", "Daviplata", "Efectivo", "Nu Bank", "Lulo Bank", "Otro"])
+        lugar_custom = st.text_input("Si elegiste 'Otro', especifícalo:")
+        monto_col = st.number_input("Monto ($)", min_value=0.0, step=10000.0)
+        if st.form_submit_button("➕ Guardar en Bolsillo"):
+            l_final = lugar_custom if lugar == "Otro" and lugar_custom else lugar
+            if l_final and monto_col > 0:
                 encontrado = False
-                for u in datos["colchon"]["ubicaciones"]:
-                    if u["lugar"].lower() == lugar_final.lower():
-                        u["monto"] += monto_ub
+                for u in colchon["ubicaciones"]:
+                    if u["lugar"].lower() == l_final.lower():
+                        u["monto"] += monto_col
                         encontrado = True
                         break
                 if not encontrado:
-                    datos["colchon"]["ubicaciones"].append({"lugar": lugar_final, "monto": monto_ub})
-                
+                    colchon["ubicaciones"].append({"lugar": l_final, "monto": monto_col})
                 guardar_datos(datos)
-                st.success(f"Guardados ${monto_ub:,.0f} en '{lugar_final}'.")
                 st.rerun()
 
-    if colchon["ubicaciones"]:
-        st.write("---")
-        st.write("### 🏦 Desglose actual de ubicaciones:")
-        for i, u in enumerate(colchon["ubicaciones"]):
-            col_l1, col_l2 = st.columns()
-            with col_l1:
-                st.write(f"• **{u['lugar']}**: ${u['monto']:,.0f} COP")
-            with col_l2:
-                if st.button("❌ Eliminar", key=f"del_ub_{i}"):
-                    datos["colchon"]["ubicaciones"].pop(i)
-                    guardar_datos(datos)
-                    st.rerun()
+    st.write("---")
+    st.subheader("🏦 Bolsillos Registrados")
+    for i, u in enumerate(colchon["ubicaciones"]):
+        c1, c2 = st.columns([3, 1])
+        c1.write(f"• **{u['lugar']}**: ${u['monto']:,.0f} COP")
+        if c2.button("❌ Eliminar", key=f"del_ub_{i}"):
+            colchon["ubicaciones"].pop(i)
+            guardar_datos(datos)
+            st.rerun()
+
+# ==========================================
+# 📁 PESTAÑA 5: EXPORTAR Y HISTÓRICO
+# ==========================================
+with tab_export:
+    st.header("📁 Exportar Reporte a Excel")
+    
+    # Generar Excel en memoria
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        if datos["deudas"]:
+            pd.DataFrame(datos["deudas"]).to_excel(writer, sheet_name="Deudas", index=False)
+        if datos["colchon"]["ubicaciones"]:
+            pd.DataFrame(datos["colchon"]["ubicaciones"]).to_excel(writer, sheet_name="Colchón", index=False)
+        
+        # Unificar gastos
+        lista_gastos = []
+        for cat, items in datos["gastos"].items():
+            for it in items:
+                lista_gastos.append({"Categoría": cat, "Concepto": it["concepto"], "Monto": it["monto"], "Pagado": it.get("pagado", False)})
+        if lista_gastos:
+            pd.DataFrame(lista_gastos).to_excel(writer, sheet_name="Gastos", index=False)
+            
+    excel_data = output.getvalue()
+    
+    st.download_button(
+        label="📥 Descargar Reporte Completo en Excel (.xlsx)",
+        data=excel_data,
+        file_name=f"Reporte_Financiero_{datos['mes_actual']}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
 
     st.divider()
-    st.header("🎯 Metas de Ahorro Específicas")
-    
-    with st.form("form_meta_ahorro", clear_on_submit=True):
-        meta_nombre = st.text_input("Objetivo de Ahorro (Ej: Viaje, Fondo Carro)")
-        meta_monto = st.number_input("Meta Total ($)", min_value=0.0, step=50000.0)
-        monto_inicial_ahorro = st.number_input("Aporte Inicial ($)", min_value=0.0, step=10000.0)
-        if st.form_submit_button("➕ Crear Meta de Ahorro"):
-            if meta_nombre and meta_monto > 0:
-                datos["ahorros"].append({"nombre": meta_nombre, "meta": meta_monto, "saldo": monto_inicial_ahorro})
-                guardar_datos(datos)
-                st.success(f"Meta '{meta_nombre}' creada.")
-                st.rerun()
-
-    if datos["ahorros"]:
-        st.subheader("Tus Metas Activas")
-        for i, a in enumerate(datos["ahorros"]):
-            pct_meta = (a["saldo"] / a["meta"] * 100) if a["meta"] > 0 else 100.0
-            st.write(f"**[{i+1}] {a['nombre']}** | Acumulado: **${a['saldo']:,.0f}** de ${a['meta']:,.0f} ({pct_meta:.1f}%)")
-            st.progress(min(max(pct_meta / 100.0, 0.0), 1.0))
+    st.subheader("📜 Histórico de Meses Anteriores")
+    if not datos["historico_meses"]:
+        st.info("Aún no has realizado ningún cierre mensual.")
+    else:
+        for h in datos["historico_meses"]:
+            with st.expander(f"📅 Mes: {h['mes']}"):
+                st.write(f"• Colchón Acumulado en este mes: **${h['colchon_saldo']:,.0f} COP**")
