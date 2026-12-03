@@ -12,7 +12,7 @@ st.set_page_config(page_title="Control Financiero Personal", page_icon="💰", l
 # ==========================================
 # 🔒 CONTROL DE ACCESO CON CONTRASEÑA
 # ==========================================
-CLAVE_CORRECTA = "MiClaveSegura123"
+CLAVE_CORRECTA = "03032809"
 
 if "autenticado" not in st.session_state:
     st.session_state.autenticado = False
