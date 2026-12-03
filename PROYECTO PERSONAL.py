@@ -24,7 +24,7 @@ st.set_page_config(page_title="Control Financiero Personal", page_icon="💰", l
 # ==========================================
 # ⚙️ CONSTANTES
 # ==========================================
-DIR_DATOS = "datos"
+DIR_DATOS = os.environ.get("DATOS_DIR", "datos")  # en el servidor: ruta del disco persistente
 ARCHIVO_USUARIOS = os.path.join(DIR_DATOS, "usuarios.json")
 ARCHIVO_LEGADO = "datos_financieros.json"  # archivo de la versión anterior (sin usuarios)
 
@@ -883,19 +883,22 @@ with tab_mas:
     with st.expander("🗑️ Empezar de cero (borrar mis datos)"):
         st.warning("Borra ingresos, deudas, gastos, colchón e histórico de esta cuenta. "
                    "Antes se guarda un respaldo en tu carpeta de datos (`.respaldo.json`).")
-        n = st.session_state.get("_n_borrados", 0)
-        conf = st.text_input(f"Escribe tu usuario (**{USUARIO}**) para confirmar", key=f"conf_borrado_{n}")
-        if st.button("Borrar todo", type="primary", disabled=conf.strip().lower() != USUARIO,
-                     use_container_width=True):
-            ruta = ruta_datos(USUARIO)
-            if os.path.exists(ruta):
-                shutil.copy(ruta, ruta.replace(".json", ".respaldo.json"))
-            datos.clear()
-            datos.update(datos_base())
-            guardar()
-            st.session_state["_n_borrados"] = n + 1
-            flash("Listo, empezaste de cero.", "🌱")
-            st.rerun()
+        # En un formulario, el texto y el clic llegan juntos (antes el botón estaba deshabilitado
+        # hasta que el campo "confirmaba" el texto, y el primer clic se perdía).
+        with st.form("form_borrado", clear_on_submit=True):
+            conf = st.text_input(f"Escribe tu usuario (**{USUARIO}**) para confirmar")
+            if st.form_submit_button("Borrar todo", type="primary", use_container_width=True):
+                if conf.strip().lower() != USUARIO:
+                    st.error(f"El usuario no coincide. Escribe exactamente: {USUARIO}")
+                else:
+                    ruta = ruta_datos(USUARIO)
+                    if os.path.exists(ruta):
+                        shutil.copy(ruta, ruta.replace(".json", ".respaldo.json"))
+                    datos.clear()
+                    datos.update(datos_base())
+                    guardar()
+                    flash("Listo, empezaste de cero.", "🌱")
+                    st.rerun()
 
     st.divider()
     if st.button("🚪 Cerrar sesión", use_container_width=True):
