@@ -5,14 +5,16 @@ import io
 import json
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pandas as pd
+import extra_streamlit_components as stx
 import plotly.express as px
 import streamlit as st
 
@@ -30,6 +32,10 @@ MIN_CLAVE = 8
 ITERACIONES_HASH = 240_000
 MAX_FALLOS = 5
 BLOQUEO_SEG = 300
+
+ARCHIVO_SESIONES = os.path.join(DIR_DATOS, "sesiones.json")
+COOKIE_NOMBRE = "cf_sesion"
+SESION_DIAS = 30
 
 CATEGORIAS = {
     "Hogar": {
@@ -181,6 +187,54 @@ def cambiar_clave(usuario, actual, nueva, nueva2):
     return True, "Contraseña actualizada."
 
 
+# ==========================================
+# 🍪 SESIONES PERSISTENTES (cookie + token en el servidor)
+# ==========================================
+# La cookie guarda solo un token aleatorio. El servidor guarda únicamente su hash (SHA-256),
+# así que si alguien ve el archivo de sesiones no puede usar los tokens. Cerrar sesión lo revoca.
+def _hash_token(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def crear_sesion(usuario):
+    token = secrets.token_urlsafe(32)
+    ahora = time.time()
+    with _LOCK:
+        sesiones = leer_json(ARCHIVO_SESIONES, {})
+        sesiones = {h: s for h, s in sesiones.items() if s["expira"] > ahora}  # limpia vencidas
+        sesiones[_hash_token(token)] = {"usuario": usuario, "expira": ahora + SESION_DIAS * 86400}
+        escribir_json(ARCHIVO_SESIONES, sesiones)
+    return token
+
+
+def usuario_de_token(token):
+    if not token or not isinstance(token, str):
+        return None
+    with _LOCK:
+        s = leer_json(ARCHIVO_SESIONES, {}).get(_hash_token(token))
+    if s and s["expira"] > time.time() and RE_USUARIO.match(s["usuario"]):
+        return s["usuario"]
+    return None
+
+
+def revocar_token(token):
+    if not token:
+        return
+    with _LOCK:
+        sesiones = leer_json(ARCHIVO_SESIONES, {})
+        if sesiones.pop(_hash_token(token), None) is not None:
+            escribir_json(ARCHIVO_SESIONES, sesiones)
+
+
+def revocar_otras_sesiones(usuario, token_actual):
+    """Tras cambiar la contraseña, cierra las sesiones de otros dispositivos."""
+    mantener = _hash_token(token_actual) if token_actual else None
+    with _LOCK:
+        sesiones = leer_json(ARCHIVO_SESIONES, {})
+        sesiones = {h: s for h, s in sesiones.items() if s["usuario"] != usuario or h == mantener}
+        escribir_json(ARCHIVO_SESIONES, sesiones)
+
+
 def pantalla_acceso():
     st.title("🔒 Control Financiero Personal")
     st.caption("Cada usuario tiene sus propios datos, nadie más puede verlos ni editarlos.")
@@ -193,7 +247,11 @@ def pantalla_acceso():
             if st.form_submit_button("Entrar"):
                 ok, msg = verificar_credenciales(usuario, clave)
                 if ok:
-                    st.session_state.usuario = usuario.strip().lower()
+                    u = usuario.strip().lower()
+                    token = crear_sesion(u)
+                    st.session_state.usuario = u
+                    st.session_state["_token_activo"] = token  # para poder revocarlo al salir
+                    st.session_state["_token_nuevo"] = token   # se escribe en la cookie ya logueado
                     st.rerun()
                 else:
                     st.error(msg)
@@ -208,11 +266,28 @@ def pantalla_acceso():
                 (st.success if ok else st.error)(msg)
 
 
+cookies = stx.CookieManager(key="gestor_cookies")
+
 if "usuario" not in st.session_state:
+    # El componente de cookies entrega su valor un instante después del primer render;
+    # cuando llega, la app se re-ejecuta sola y aquí se restaura la sesión.
+    token_cookie = cookies.get(COOKIE_NOMBRE)
+    usuario_cookie = usuario_de_token(token_cookie)
+    if usuario_cookie:
+        st.session_state.usuario = usuario_cookie
+        st.session_state["_token_activo"] = token_cookie
+        st.rerun()
+    if st.session_state.pop("_borrar_cookie", False):
+        cookies.delete(COOKIE_NOMBRE, key="borrar_cookie")
     pantalla_acceso()
     st.stop()
 
 USUARIO = st.session_state.usuario
+
+# Se escribe la cookie sin hacer rerun inmediato, para que el componente alcance a ejecutarse
+if "_token_nuevo" in st.session_state:
+    cookies.set(COOKIE_NOMBRE, st.session_state.pop("_token_nuevo"),
+                expires_at=datetime.now() + timedelta(days=SESION_DIAS), key="poner_cookie")
 
 
 # ==========================================
@@ -361,11 +436,15 @@ with st.sidebar:
             c_new2 = st.text_input("Repite la nueva", type="password")
             if st.form_submit_button("Actualizar"):
                 ok, msg = cambiar_clave(USUARIO, c_act, c_new, c_new2)
+                if ok:
+                    revocar_otras_sesiones(USUARIO, st.session_state.get("_token_activo"))
                 (st.success if ok else st.error)(msg)
 
     st.divider()
     if st.button("🚪 Cerrar sesión"):
+        revocar_token(st.session_state.get("_token_activo"))
         st.session_state.clear()
+        st.session_state["_borrar_cookie"] = True
         st.rerun()
 
 # ==========================================
