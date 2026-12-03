@@ -12,7 +12,7 @@ st.set_page_config(page_title="Control Financiero Personal", page_icon="💰", l
 # ==========================================
 # 🔒 CONTROL DE ACCESO CON CONTRASEÑA
 # ==========================================
-CLAVE_CORRECTA = "03032809"
+CLAVE_CORRECTA = "MiClaveSegura123"
 
 if "autenticado" not in st.session_state:
     st.session_state.autenticado = False
@@ -74,7 +74,6 @@ with st.sidebar:
     
     # Botón Cierre Mensual
     if st.button("🔄 Cierre Mensual y Renovar Mes"):
-        # Guardar en histórico
         resumen_mes = {
             "mes": datos["mes_actual"],
             "ingresos": datos["ingresos"].copy(),
@@ -101,6 +100,19 @@ with st.sidebar:
         st.rerun()
 
 # ==========================================
+# 💰 CÁLCULOS GENERALES DE FINANZAS
+# ==========================================
+total_ingresos = sum(item["monto"] for item in datos["ingresos"])
+
+total_gastos = 0
+for cat, lista in datos["gastos"].items():
+    total_gastos += sum(item["monto"] for item in lista if item.get("pagado", True))
+    
+total_deudas_pendientes = sum(d["saldo"] for d in datos["deudas"])
+total_colchon = sum(u["monto"] for u in datos["colchon"]["ubicaciones"])
+disponible = total_ingresos - total_gastos - total_colchon
+
+# ==========================================
 # 💰 APLICACIÓN PRINCIPAL
 # ==========================================
 st.title("💰 Control Financiero Personal")
@@ -119,17 +131,6 @@ tab_resumen, tab_deudas, tab_gastos, tab_ahorro, tab_export = st.tabs([
 with tab_resumen:
     st.header("📊 Resumen e Indicadores Clave")
     
-    total_ingresos = sum(item["monto"] for item in datos["ingresos"])
-    
-    # Calcular total de gastos registrados/pagados
-    total_gastos = 0
-    for cat, lista in datos["gastos"].items():
-        total_gastos += sum(item["monto"] for item in lista if item.get("pagado", True))
-        
-    total_deudas_pendientes = sum(d["saldo"] for d in datos["deudas"])
-    total_colchon = sum(u["monto"] for u in datos["colchon"]["ubicaciones"])
-    disponible = total_ingresos - total_gastos - total_colchon
-
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("💵 Total Ingresos", f"${total_ingresos:,.0f} COP")
     col2.metric("🛒 Total Gastos (Pagados)", f"${total_gastos:,.0f} COP", delta_color="inverse")
@@ -171,7 +172,7 @@ with tab_resumen:
             st.info("No hay deudas registradas.")
 
 # ==========================================
-# 💳 PESTAÑA 2: DEUDAS Y PAGOS (CON EDICIÓN/ELIMINACIÓN)
+# 💳 PESTAÑA 2: DEUDAS Y PAGOS
 # ==========================================
 with tab_deudas:
     st.header("💳 Gestión Completa de Deudas")
@@ -195,7 +196,7 @@ with tab_deudas:
     else:
         for i, d in enumerate(datos["deudas"]):
             pct = 100 - (d["saldo"] / d["monto_inicial"] * 100) if d["monto_inicial"] > 0 else 100
-            col_d1, col_d2, col_d3 = st.columns([3, 2, 1])
+            col_d1, col_d2, col_d3 = st.columns()
             with col_d1:
                 st.write(f"**{i+1}. {d['acreedor']}** | Inicial: ${d['monto_inicial']:,.0f} | Pendiente: **${d['saldo']:,.0f}**")
                 st.progress(min(max(pct / 100.0, 0.0), 1.0))
@@ -240,7 +241,7 @@ with tab_gastos:
         
         st.write("---")
         for i, item in enumerate(datos["gastos"]["Hogar"]):
-            c1, c2, c3 = st.columns([3, 1, 1])
+            c1, c2, c3 = st.columns()
             pagado = c1.checkbox(f"**{item['concepto']}**: ${item['monto']:,.0f} COP", value=item.get("pagado", False), key=f"hog_{i}")
             if pagado != item.get("pagado", False):
                 item["pagado"] = pagado
@@ -267,7 +268,7 @@ with tab_gastos:
         
         st.write("---")
         for i, item in enumerate(datos["gastos"]["Educación"]):
-            c1, c2, c3 = st.columns([3, 1, 1])
+            c1, c2, c3 = st.columns()
             pagado = c1.checkbox(f"🎓 **{item['concepto']}**: ${item['monto']:,.0f} COP", value=item.get("pagado", False), key=f"edu_{i}")
             if pagado != item.get("pagado", False):
                 item["pagado"] = pagado
@@ -292,7 +293,7 @@ with tab_gastos:
         
         st.write("---")
         for i, item in enumerate(datos["gastos"]["Transporte"]):
-            c1, c2, c3 = st.columns([3, 1, 1])
+            c1, c2, c3 = st.columns()
             pagado = c1.checkbox(f"🚗 **{item['concepto']}**: ${item['monto']:,.0f} COP", value=item.get("pagado", False), key=f"tr_{i}")
             if pagado != item.get("pagado", False):
                 item["pagado"] = pagado
@@ -317,7 +318,7 @@ with tab_gastos:
         
         st.write("---")
         for i, item in enumerate(datos["gastos"]["Plataformas"]):
-            c1, c2, c3 = st.columns([3, 1, 1])
+            c1, c2, c3 = st.columns()
             pagado = c1.checkbox(f"🎬 **{item['concepto']}**: ${item['monto']:,.0f} COP", value=item.get("pagado", False), key=f"plat_{i}")
             if pagado != item.get("pagado", False):
                 item["pagado"] = pagado
@@ -359,7 +360,7 @@ with tab_ahorro:
     st.write("---")
     st.subheader("🏦 Bolsillos Registrados")
     for i, u in enumerate(colchon["ubicaciones"]):
-        c1, c2 = st.columns([3, 1])
+        c1, c2 = st.columns()
         c1.write(f"• **{u['lugar']}**: ${u['monto']:,.0f} COP")
         if c2.button("❌ Eliminar", key=f"del_ub_{i}"):
             colchon["ubicaciones"].pop(i)
@@ -367,24 +368,42 @@ with tab_ahorro:
             st.rerun()
 
 # ==========================================
-# 📁 PESTAÑA 5: EXPORTAR Y HISTÓRICO
+# 📁 PESTAÑA 5: EXPORTAR E HISTÓRICO
 # ==========================================
 with tab_export:
     st.header("📁 Exportar Reporte a Excel")
     
-    # Generar Excel en memoria
+    # Generar Excel en memoria garantizando al menos una hoja (Resumen General)
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        # 1. Hoja de Resumen (SIEMPRE visible para evitar el IndexError)
+        df_resumen_exp = pd.DataFrame([
+            {"Indicador": "Total Ingresos", "Monto ($)": total_ingresos},
+            {"Indicador": "Total Gastos (Pagados)", "Monto ($)": total_gastos},
+            {"Indicador": "Deudas Pendientes", "Monto ($)": total_deudas_pendientes},
+            {"Indicador": "Colchón de Emergencia", "Monto ($)": total_colchon},
+            {"Indicador": "Libre Disponible", "Monto ($)": disponible}
+        ])
+        df_resumen_exp.to_excel(writer, sheet_name="Resumen General", index=False)
+
+        # 2. Hoja de Deudas (si existen)
         if datos["deudas"]:
             pd.DataFrame(datos["deudas"]).to_excel(writer, sheet_name="Deudas", index=False)
+
+        # 3. Hoja de Colchón (si existen)
         if datos["colchon"]["ubicaciones"]:
             pd.DataFrame(datos["colchon"]["ubicaciones"]).to_excel(writer, sheet_name="Colchón", index=False)
         
-        # Unificar gastos
+        # 4. Hoja de Gastos (si existen)
         lista_gastos = []
         for cat, items in datos["gastos"].items():
             for it in items:
-                lista_gastos.append({"Categoría": cat, "Concepto": it["concepto"], "Monto": it["monto"], "Pagado": it.get("pagado", False)})
+                lista_gastos.append({
+                    "Categoría": cat, 
+                    "Concepto": it["concepto"], 
+                    "Monto": it["monto"], 
+                    "Pagado": "Sí" if it.get("pagado", False) else "No"
+                })
         if lista_gastos:
             pd.DataFrame(lista_gastos).to_excel(writer, sheet_name="Gastos", index=False)
             
