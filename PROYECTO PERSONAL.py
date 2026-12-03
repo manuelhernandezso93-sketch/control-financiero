@@ -7,7 +7,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import tempfile
 import threading
 import time
@@ -24,7 +23,21 @@ st.set_page_config(page_title="Control Financiero Personal", page_icon="💰", l
 # ==========================================
 # ⚙️ CONSTANTES
 # ==========================================
-DIR_DATOS = os.environ.get("DATOS_DIR", "datos")  # en el servidor: ruta del disco persistente
+def _secreto(nombre):
+    """Lee un secreto de Streamlit (secrets.toml / panel de Streamlit Cloud) o de una variable de entorno."""
+    try:
+        return st.secrets[nombre]
+    except Exception:
+        return os.environ.get(nombre)
+
+
+# Si DATABASE_URL existe, los datos viven en una base de datos Postgres en la nube (persistente).
+# Si no existe, se usan archivos JSON locales (solo recomendable en tu computador).
+DB_URL = _secreto("DATABASE_URL")
+CODIGO_INVITACION = _secreto("CODIGO_INVITACION")  # si está definido, hace falta para crear cuentas
+RESERVADOS = {"usuarios", "sesiones"}  # nombres internos: no pueden ser nombres de usuario
+
+DIR_DATOS = os.environ.get("DATOS_DIR", "datos")  # modo archivos: carpeta de datos
 ARCHIVO_USUARIOS = os.path.join(DIR_DATOS, "usuarios.json")
 ARCHIVO_LEGADO = "datos_financieros.json"  # archivo de la versión anterior (sin usuarios)
 
@@ -77,7 +90,7 @@ def nuevo_id():
 _LOCK = threading.RLock()
 
 
-def leer_json(ruta, defecto):
+def _leer_archivo(ruta, defecto):
     if not os.path.exists(ruta):
         return defecto
     try:
@@ -89,7 +102,69 @@ def leer_json(ruta, defecto):
         st.stop()
 
 
+def _error_db():
+    st.error("⚠️ No se pudo conectar con la base de datos. Espera unos segundos y recarga la página.")
+    st.stop()
+
+
+@st.cache_resource(show_spinner=False)
+def _pool():
+    from psycopg2.pool import ThreadedConnectionPool
+    pool = ThreadedConnectionPool(1, 5, DB_URL, connect_timeout=20)
+    conn = pool.getconn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("CREATE TABLE IF NOT EXISTS kv (clave TEXT PRIMARY KEY, valor JSONB NOT NULL, "
+                        "actualizado TIMESTAMPTZ NOT NULL DEFAULT now())")
+        conn.commit()
+    finally:
+        pool.putconn(conn)
+    return pool
+
+
+def _db(sql, params=(), uno=False):
+    import psycopg2
+    for intento in range(2):
+        pool = _pool()
+        conn = pool.getconn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(sql, params)
+                fila = cur.fetchone() if uno else None
+            conn.commit()
+            pool.putconn(conn)
+            return fila
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            # Conexión caída (p. ej. la base se durmió por inactividad): se descarta y se reintenta una vez
+            pool.putconn(conn, close=True)
+            if intento == 1:
+                raise
+        except Exception:
+            conn.rollback()
+            pool.putconn(conn)
+            raise
+
+
+def leer_json(ruta, defecto):
+    if DB_URL:
+        try:
+            fila = _db("SELECT valor FROM kv WHERE clave = %s", (os.path.basename(ruta),), uno=True)
+        except Exception:
+            _error_db()
+        return fila[0] if fila else defecto
+    return _leer_archivo(ruta, defecto)
+
+
 def escribir_json(ruta, contenido):
+    if DB_URL:
+        from psycopg2.extras import Json
+        try:
+            _db("INSERT INTO kv (clave, valor) VALUES (%s, %s) "
+                "ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor, actualizado = now()",
+                (os.path.basename(ruta), Json(contenido)))
+        except Exception:
+            _error_db()
+        return
     carpeta = os.path.dirname(ruta) or "."
     os.makedirs(carpeta, exist_ok=True)
     with _LOCK:
@@ -113,13 +188,17 @@ def hash_clave(clave, sal):
 
 def ruta_datos(usuario):
     # 'usuario' siempre pasa por RE_USUARIO, así que no hay path traversal
-    if not RE_USUARIO.match(usuario):
+    if not RE_USUARIO.match(usuario) or usuario in RESERVADOS:
         raise ValueError("Usuario inválido")
     return os.path.join(DIR_DATOS, f"{usuario}.json")
 
 
-def crear_usuario(usuario, clave, clave2, importar=False):
+def crear_usuario(usuario, clave, clave2, importar=False, codigo=""):
     usuario = usuario.strip().lower()
+    if CODIGO_INVITACION and not hmac.compare_digest(codigo.strip().encode(), str(CODIGO_INVITACION).encode()):
+        return False, "Código de invitación incorrecto."
+    if usuario in RESERVADOS:
+        return False, "Ese nombre de usuario no está disponible."
     if not RE_USUARIO.match(usuario):
         return False, "El usuario debe tener 3-20 caracteres: letras minúsculas, números o guion bajo."
     if len(clave) < MIN_CLAVE:
@@ -141,9 +220,8 @@ def crear_usuario(usuario, clave, clave2, importar=False):
         es_primero = len(usuarios) == 1
         escribir_json(ARCHIVO_USUARIOS, usuarios)
         # Solo si el primer usuario lo pidió explícitamente, se importan los datos de la versión anterior
-        if importar and es_primero and os.path.exists(ARCHIVO_LEGADO) and not os.path.exists(ruta_datos(usuario)):
-            os.makedirs(DIR_DATOS, exist_ok=True)
-            shutil.copy(ARCHIVO_LEGADO, ruta_datos(usuario))
+        if importar and es_primero and os.path.exists(ARCHIVO_LEGADO) and leer_json(ruta_datos(usuario), None) is None:
+            escribir_json(ruta_datos(usuario), _leer_archivo(ARCHIVO_LEGADO, {}))
     return True, "Cuenta creada. Ya puedes iniciar sesión."
 
 
@@ -265,8 +343,9 @@ def pantalla_acceso():
             hay_legado = os.path.exists(ARCHIVO_LEGADO) and not leer_json(ARCHIVO_USUARIOS, {})
             importar = st.checkbox("Importar mis datos de la versión anterior (datos_financieros.json)",
                                    value=False) if hay_legado else False
+            n_codigo = st.text_input("Código de invitación", type="password") if CODIGO_INVITACION else ""
             if st.form_submit_button("Crear cuenta"):
-                ok, msg = crear_usuario(n_usuario, n_clave, n_clave2, importar)
+                ok, msg = crear_usuario(n_usuario, n_clave, n_clave2, importar, n_codigo)
                 (st.success if ok else st.error)(msg)
 
 
@@ -817,6 +896,10 @@ def generar_excel():
 
 
 with tab_mas:
+    if DB_URL:
+        st.caption("💾 Almacenamiento: base de datos en la nube ✅")
+    else:
+        st.caption("⚠️ Almacenamiento: archivos locales (se pierden si el servidor se reinicia)")
     with st.expander("📥 Exportar a Excel"):
         if st.button("Generar reporte con los datos actuales", use_container_width=True):
             st.session_state["excel_bytes"] = generar_excel()
@@ -882,7 +965,7 @@ with tab_mas:
 
     with st.expander("🗑️ Empezar de cero (borrar mis datos)"):
         st.warning("Borra ingresos, deudas, gastos, colchón e histórico de esta cuenta. "
-                   "Antes se guarda un respaldo en tu carpeta de datos (`.respaldo.json`).")
+                   "Antes se guarda un respaldo interno por si necesitas recuperarlo.")
         # En un formulario, el texto y el clic llegan juntos (antes el botón estaba deshabilitado
         # hasta que el campo "confirmaba" el texto, y el primer clic se perdía).
         with st.form("form_borrado", clear_on_submit=True):
@@ -892,8 +975,9 @@ with tab_mas:
                     st.error(f"El usuario no coincide. Escribe exactamente: {USUARIO}")
                 else:
                     ruta = ruta_datos(USUARIO)
-                    if os.path.exists(ruta):
-                        shutil.copy(ruta, ruta.replace(".json", ".respaldo.json"))
+                    actual = leer_json(ruta, None)
+                    if actual is not None:
+                        escribir_json(ruta.replace(".json", ".respaldo.json"), actual)
                     datos.clear()
                     datos.update(datos_base())
                     guardar()
